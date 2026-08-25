@@ -16,9 +16,9 @@
     <a class="wordmark" href="index.html">Paul Imbrogulio</a>
     <nav class="site-nav">
       <a href="index.html">Home</a>
+      <a href="cats.html" aria-current="page">Cats</a>
       <a href="letters.html">Letters</a>
       <a href="games.html">Games</a>
-      <a href="cats.html" aria-current="page">Cats</a>
     </nav>
   </div>
 </header>
@@ -47,95 +47,146 @@
       <div class="answer-panel" id="answerPanel" aria-live="polite"></div>
     </section>
 
-    <section aria-label="Where the cats probably are now">
-      <span class="panel-label">Best guess right now</span>
-      <div class="floorplan-frame">
-        <!-- Traced from the real layout. Rooms down the right, hallway down
-             the left, living room across the bottom. The kitchen table and the
-             couch are furniture *inside* the living room — there is no kitchen
-             room — which is why the kitchen table and "On a lap" are drawn here
-             rather than as rooms of their own. Coordinates are mirrored by
-             SPOT_POINTS (one entry per furniture shape, which is what the dots
-             actually use) and BUCKET_POINTS (room centroids, the fallback) in
-             js/cats.js; move a rect, move both. -->
-        <svg id="floorplan" viewBox="0 0 300 470" role="img"
-             aria-label="Floor plan of the apartment showing each cat's most likely location right now">
-
-          <!-- Hallway: unlabelled and faint. It orients the reader without
-               competing with the rooms the cats are actually logged in. -->
-          <rect class="room-rect hallway" x="8" y="8" width="106" height="296"/>
-
-          <rect class="room-rect" x="114" y="8" width="178" height="130"/>
-          <!-- x=214, not the x=120 the other rooms use: the bed starts at
-               x=140 and the word is ~41 units wide, so from the left edge it
-               lands on the bed's top corner. This is the same dodge Bathroom
-               already makes below to clear its closet. -->
-          <text class="room-label" x="214" y="22">Bedroom</text>
-          <rect class="furn" x="140" y="21" width="68" height="93"/>
-          <text class="furn-label" x="174" y="70">Bed</text>
-          <rect class="furn" x="271" y="79" width="21" height="59"/>
-          <text class="furn-label" x="281" y="108" transform="rotate(90 281 108)">Closet</text>
-
-          <rect class="room-rect" x="114" y="138" width="178" height="46"/>
-          <text class="room-label" x="180" y="152">Bathroom</text>
-          <rect class="furn" x="114" y="138" width="58" height="25"/>
-          <text class="furn-label" x="143" y="151">Closet</text>
-
-          <rect class="room-rect" x="114" y="184" width="178" height="120"/>
-          <text class="room-label" x="120" y="198">Office</text>
-          <rect class="furn" x="120" y="205" width="25" height="69"/>
-          <text class="furn-label" x="132" y="240" transform="rotate(90 132 240)">Closet</text>
-          <rect class="furn" x="152" y="205" width="63" height="18"/>
-          <text class="furn-label" x="183" y="215">Sarah Desk</text>
-          <rect class="furn" x="232" y="205" width="55" height="18"/>
-          <text class="furn-label" x="259" y="215">Dresser</text>
-          <rect class="furn" x="254" y="232" width="33" height="60"/>
-          <text class="furn-label" x="270" y="262" transform="rotate(90 270 262)">Paul Desk</text>
-          <!-- The climbing wall. Went up ~19 Jul 2026 and is now the single
-               most-used spot in the house, so it earns its full name here —
-               "Wall" alone reads as a structural wall. -->
-          <rect class="furn" x="120" y="280" width="46" height="24"/>
-          <text class="furn-label" x="143" y="294">Climb Wall</text>
-
-          <rect class="room-rect" x="8" y="304" width="284" height="158"/>
-          <text class="room-label" x="14" y="318">Living Room</text>
-          <rect class="furn" x="16" y="397" width="36" height="44"/>
-          <text class="furn-label" x="34" y="421">Cat Tree</text>
-          <rect class="furn" x="124" y="340" width="49" height="107"/>
-          <text class="furn-label" x="148" y="360">Couch</text>
-          <!-- The two lap spots, drawn inside the couch as in the sketch — one
-               cushion each, so "Paul's lap" and "Sarah's lap" are separate
-               targets rather than one anonymous "On a lap" blob. Paul takes the
-               upper cushion, Sarah the lower; SPOT_POINTS in js/cats.js must
-               agree with that choice. -->
-          <rect class="furn" x="130" y="370" width="37" height="20"/>
-          <text class="furn-label" x="148" y="383">Paul</text>
-          <rect class="furn" x="130" y="414" width="37" height="20"/>
-          <text class="furn-label" x="148" y="427">Sarah</text>
-          <rect class="furn" x="189" y="340" width="41" height="107"/>
-          <text class="furn-label" x="209" y="360">Table</text>
-          <rect class="furn" x="245" y="312" width="38" height="27"/>
-          <text class="furn-label" x="264" y="328">Box</text>
-          <rect class="furn" x="258" y="352" width="26" height="58"/>
-          <text class="furn-label" x="271" y="381" transform="rotate(90 271 381)">Floating</text>
-
-          <g id="catsLayer"></g>
-        </svg>
+    <section aria-label="The floor plan">
+      <!-- One map slot, two views. The switch is a segmented control rather
+           than a link because both views are the same house at the same size —
+           only the question changes, from "where is she now" to "where has she
+           ever been". Both are built on load and toggled with [hidden], so
+           pressing it never costs a redraw or moves the page. -->
+      <div class="map-switch">
+        <span class="panel-label" id="mapViewLabel">The map</span>
+        <div class="heat-seg" role="group" aria-labelledby="mapViewLabel" id="mapView">
+          <button type="button" data-view="now" aria-pressed="true">Right now</button>
+          <button type="button" data-view="heat" aria-pressed="false">Every sighting</button>
+        </div>
       </div>
-      <p class="cat-status" id="catStatus"></p>
 
-      <details class="method">
-        <summary>How this works</summary>
-        <p>Each sighting was logged with a timestamp and a spot — which side of the bed, whose desk, whose lap. The answer splits on one thing only: day or night. Within each half it's the frequency of what's actually been logged, so 10am and 4pm give the same answer, and so do 9pm and 3am.</p>
-        <p>That's deliberate, and it replaced a random forest that read the clock more finely. Tested properly — trained on the past, scored on what happened next — knowing the exact hour of the afternoon made the predictions <em>worse</em>, not better. Where these two settle during the day turns out not to be a function of the clock, or at least not one a few hundred sightings can demonstrate. Night versus day is a real difference. Two o'clock versus five isn't.</p>
-        <p>Recent sightings count for more than old ones, on a ninety-day half-life. That matters more than it sounds: a climbing wall went up in the office in July and promptly became the most popular spot in the house, so sightings from the spring describe a home that no longer quite exists. Ninety days is a deliberately gentle setting — it keeps the answers steady rather than letting a handful of new sightings rewrite the page, at the cost of taking a few weeks to notice when the cats genuinely change their minds.</p>
-        <p>The ~20 specific spots are grouped into rooms so the map stays readable, with the most likely exact spot shown as the smaller tag. Percentages are the model's confidence.</p>
-        <p id="accuracyNote"></p>
-        <p class="data-meta" id="dataMeta"></p>
-      </details>
+      <div class="map-view" id="viewNow">
+        <div class="floorplan-frame">
+          <!-- Traced from the real layout. Rooms down the right, hallway down
+               the left, living room across the bottom. The kitchen table and the
+               couch are furniture *inside* the living room — there is no kitchen
+               room — which is why the kitchen table and "On a lap" are drawn here
+               rather than as rooms of their own. Coordinates are mirrored by
+               SPOT_POINTS (one entry per furniture shape, which is what the dots
+               actually use) and BUCKET_POINTS (room centroids, the fallback) in
+               js/cats.js; move a rect, move both. -->
+          <svg id="floorplan" viewBox="0 0 300 470" role="img"
+               aria-label="Floor plan of the apartment showing each cat's most likely location right now">
+
+            <!-- Hallway: unlabelled and faint. It orients the reader without
+                 competing with the rooms the cats are actually logged in. -->
+            <rect class="room-rect hallway" x="8" y="8" width="106" height="296"/>
+
+            <rect class="room-rect" x="114" y="8" width="178" height="130"/>
+            <!-- x=214, not the x=120 the other rooms use: the bed starts at
+                 x=140 and the word is ~41 units wide, so from the left edge it
+                 lands on the bed's top corner. This is the same dodge Bathroom
+                 already makes below to clear its closet. -->
+            <text class="room-label" x="214" y="22">Bedroom</text>
+            <rect class="furn" x="140" y="21" width="68" height="93"/>
+            <text class="furn-label" x="174" y="70">Bed</text>
+            <rect class="furn" x="271" y="79" width="21" height="59"/>
+            <text class="furn-label" x="281" y="108" transform="rotate(90 281 108)">Closet</text>
+
+            <rect class="room-rect" x="114" y="138" width="178" height="46"/>
+            <text class="room-label" x="180" y="152">Bathroom</text>
+            <rect class="furn" x="114" y="138" width="58" height="25"/>
+            <text class="furn-label" x="143" y="151">Closet</text>
+
+            <rect class="room-rect" x="114" y="184" width="178" height="120"/>
+            <text class="room-label" x="120" y="198">Office</text>
+            <rect class="furn" x="120" y="205" width="25" height="69"/>
+            <text class="furn-label" x="132" y="240" transform="rotate(90 132 240)">Closet</text>
+            <rect class="furn" x="152" y="205" width="63" height="18"/>
+            <text class="furn-label" x="183" y="215">Sarah Desk</text>
+            <rect class="furn" x="232" y="205" width="55" height="18"/>
+            <text class="furn-label" x="259" y="215">Dresser</text>
+            <rect class="furn" x="254" y="232" width="33" height="60"/>
+            <text class="furn-label" x="270" y="262" transform="rotate(90 270 262)">Paul Desk</text>
+            <!-- The climbing wall. Went up ~19 Jul 2026 and is now the single
+                 most-used spot in the house, so it earns its full name here —
+                 "Wall" alone reads as a structural wall. -->
+            <rect class="furn" x="120" y="280" width="46" height="24"/>
+            <text class="furn-label" x="143" y="294">Climb Wall</text>
+
+            <rect class="room-rect" x="8" y="304" width="284" height="158"/>
+            <text class="room-label" x="14" y="318">Living Room</text>
+            <rect class="furn" x="16" y="397" width="36" height="44"/>
+            <text class="furn-label" x="34" y="421">Cat Tree</text>
+            <rect class="furn" x="124" y="340" width="49" height="107"/>
+            <text class="furn-label" x="148" y="360">Couch</text>
+            <!-- The two lap spots, drawn inside the couch as in the sketch — one
+                 cushion each, so "Paul's lap" and "Sarah's lap" are separate
+                 targets rather than one anonymous "On a lap" blob. Paul takes the
+                 upper cushion, Sarah the lower; SPOT_POINTS in js/cats.js must
+                 agree with that choice. -->
+            <rect class="furn" x="130" y="370" width="37" height="20"/>
+            <text class="furn-label" x="148" y="383">Paul</text>
+            <rect class="furn" x="130" y="414" width="37" height="20"/>
+            <text class="furn-label" x="148" y="427">Sarah</text>
+            <rect class="furn" x="189" y="340" width="41" height="107"/>
+            <text class="furn-label" x="209" y="360">Table</text>
+            <rect class="furn" x="245" y="312" width="38" height="27"/>
+            <text class="furn-label" x="264" y="328">Box</text>
+            <rect class="furn" x="258" y="352" width="26" height="58"/>
+            <text class="furn-label" x="271" y="381" transform="rotate(90 271 381)">Floating</text>
+
+            <g id="catsLayer"></g>
+          </svg>
+        </div>
+        <p class="cat-status" id="catStatus"></p>
+
+        <details class="method">
+          <summary>How this works</summary>
+          <p>Each sighting was logged with a timestamp and a spot — which side of the bed, whose desk, whose lap. The answer splits on one thing only: day or night. Within each half it's the frequency of what's actually been logged, so 10am and 4pm give the same answer, and so do 9pm and 3am.</p>
+          <p>That's deliberate, and it replaced a random forest that read the clock more finely. Tested properly — trained on the past, scored on what happened next — knowing the exact hour of the afternoon made the predictions <em>worse</em>, not better. Where these two settle during the day turns out not to be a function of the clock, or at least not one a few hundred sightings can demonstrate. Night versus day is a real difference. Two o'clock versus five isn't.</p>
+          <p>Recent sightings count for more than old ones, on a ninety-day half-life. That matters more than it sounds: a climbing wall went up in the office in July and promptly became the most popular spot in the house, so sightings from the spring describe a home that no longer quite exists. Ninety days is a deliberately gentle setting — it keeps the answers steady rather than letting a handful of new sightings rewrite the page, at the cost of taking a few weeks to notice when the cats genuinely change their minds.</p>
+          <p>The ~20 specific spots are grouped into rooms so the map stays readable, with the most likely exact spot shown as the smaller tag. Percentages are the model's confidence.</p>
+          <p id="accuracyNote"></p>
+          <p class="data-meta" id="dataMeta"></p>
+        </details>
+      </div>
+
+      <div class="map-view" id="viewHeat" hidden>
+        <section class="heat-section" id="heatSection" aria-label="Every sighting, mapped">
+          <div class="heat-head">
+            <p>Not a prediction — the log. All <span id="heatTotal"></span> sightings either cat has ever had recorded, on the same floor plan. Cold blue is a spot she has never been found in; red is where she actually sleeps. Both maps share one scale, so Bean and Toffee can be compared directly.</p>
+          </div>
+
+          <div class="heat-controls">
+            <div class="heat-control">
+              <span id="heatWhenLabel">When</span>
+              <div class="heat-seg" role="group" aria-labelledby="heatWhenLabel" id="heatWhen">
+                <button type="button" data-part="all" aria-pressed="true">All</button>
+                <button type="button" data-part="day" aria-pressed="false">Day</button>
+                <button type="button" data-part="night" aria-pressed="false">Night</button>
+              </div>
+            </div>
+            <div class="heat-control">
+              <span id="heatWeightLabel">Counting</span>
+              <div class="heat-seg" role="group" aria-labelledby="heatWeightLabel" id="heatWeight">
+                <button type="button" data-weight="count" aria-pressed="true">Every sighting</button>
+                <button type="button" data-weight="recent" aria-pressed="false">Recent ones more</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="heat-grid" id="heatGrid"></div>
+
+          <div class="heat-legend" id="heatLegend"></div>
+
+          <details class="method">
+            <summary>Show the numbers</summary>
+            <div class="heat-table-wrap" id="heatTableWrap"></div>
+            <p id="heatNote"></p>
+          </details>
+        </section>
+      </div>
     </section>
 
   </div>
+
 </main>
 
 <footer class="site">

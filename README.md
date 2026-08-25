@@ -8,7 +8,8 @@ you can open any file and edit it yourself.
 index.html        → Home
 letters.html      → Christmas letters (expandable by year)
 games.html        → Games list with links to your files
-cats.html         → Cat predictions + "where are they now" floor plan
+cats.html         → Cat predictions + a floor plan that switches between
+                    "where are they now" and every sighting ever logged
 css/style.css     → All styling, in one file
 js/cat-data.js    → GENERATED. Every prediction the model can make. Do not hand-edit.
 js/cats.js        → Question parsing, answers, floor plan
@@ -210,8 +211,20 @@ to hand-edit. In `js/cats.js`:
 
 Both sets of coordinates are read off the shapes drawn in `cats.html`. If you
 move a piece of furniture there, move its point here too.
+
 The room names, spot tags, percentages, and accuracy note all come from
 `js/cat-data.js` and update themselves when you re-export.
+
+The map has two views, behind the **Right now / Every sighting** switch above
+it. "Right now" is the prediction. "Every sighting" is the heat map: the same
+floor plan with a blob on every spot, one map per cat on a shared scale, so
+you can compare them directly — cold blue is a spot she has never been found
+in, red is where she actually sleeps. On a wide screen the map widens to the
+full page while that view is open, so both cats sit side by side; the page
+scrolls to follow it. On a phone they sit one above the other. It reads the
+same `js/cat-data.js`, so
+it re-exports for free along with everything else and there's nothing extra to
+upload.
 
 ## 4. Put it online (free)
 

@@ -14,6 +14,35 @@
   --rose:       #A15E52;
   --rose-soft:  #F3E9E5;
 
+  /* Heat-map ramp — cold blue to hot red, six steps, at Paul's request
+     (17 Aug 2026 build shipped a single-hue rose ramp; this replaces it).
+
+     Two hues means lightness has to carry the ordering on its own, so it does:
+     every step is darker than the one before it, monotonically, and greyscaled
+     the ramp still reads in the right order. Measured, not eyeballed —
+     verify/heat_palette.js re-checks all three properties against the real
+     surface and fails the build if a step is edited out of line:
+
+       step  contrast vs --paper-raised   OKLab dE to previous step
+         0   2.02:1                       —      (no sightings)
+         1   2.79:1                       11.2
+         2   3.60:1                       10.2
+         3   4.78:1                       13.6
+         4   6.20:1                       13.7
+         5   8.75:1                        9.5   (hottest)
+
+     Step 0 is the floor: below about 2:1 a blob dissolves into the paper, which
+     is how an earlier ramp starting at #F0DCD7 (1.16:1) failed. Don't lighten
+     it. Colour is never the only encoding here anyway — zero-sighting spots are
+     drawn as hollow rings, and every map is followed by a ranked list and a
+     table of the raw counts. */
+  --heat-0: #65B3E4;
+  --heat-1: #5F8DF3;
+  --heat-2: #8B69D8;
+  --heat-3: #AC3D94;
+  --heat-4: #AD1936;
+  --heat-5: #890900;
+
   --display: "Fraunces", "Iowan Old Style", Georgia, serif;
   --body:    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --mono:    "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
@@ -309,6 +338,26 @@ details.letter[open] .letter-toggle { transform: rotate(45deg); }
   .cats-layout { grid-template-columns: 1fr; }
 }
 
+/* The heat view takes the whole page, the prediction view doesn't.
+   Two maps side by side is the entire point of giving them a shared colour
+   scale — a shade has to mean the same thing in both, and that's only worth
+   anything if you can see both at once. The map column is ~27rem, which fits
+   one map; forcing two into it puts each at ~172px, where a 6.9-unit furniture
+   label renders at about 4px. So the layout drops to one column while the heat
+   map is open and the panel takes the full 64rem, giving ~456px per map —
+   larger than the prediction map, not smaller.
+
+   The question panel keeps its reading measure instead of stretching to 64rem;
+   long lines of prose and a 60rem-wide probability bar are both worse.
+
+   Only above the breakpoint: below it the layout is already one column, and
+   .heat-grid's auto-fit puts the maps side by side on its own wherever there's
+   room for two 18rem tracks (down to ~620px) and stacks them below that. */
+@media (min-width: 861px) {
+  .cats-layout.map-wide { grid-template-columns: 1fr; }
+  .cats-layout.map-wide > section:first-child { max-width: var(--max); }
+}
+
 .panel-label {
   font-family: var(--mono);
   font-size: 0.72rem;
@@ -318,6 +367,24 @@ details.letter[open] .letter-toggle { transform: rotate(45deg); }
   margin-bottom: 0.9rem;
   display: block;
 }
+
+/* The map panel's header row: the label and the view switch on one line, so
+   the switch reads as a property of the map below it rather than as a second
+   navigation. It wraps to two lines rather than shrinking the buttons. */
+.map-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.9rem;
+}
+.map-switch .panel-label { margin-bottom: 0; }
+
+/* Only one view is in the document flow at a time. Both are built on load and
+   kept in the DOM, so switching is instant and the heat map never redraws for
+   a reason the reader didn't ask for. */
+.map-view[hidden] { display: none; }
 
 /* Floor plan */
 .floorplan-frame {
@@ -546,6 +613,221 @@ details.letter[open] .letter-toggle { transform: rotate(45deg); }
 }
 
 /* ==========================================================================
+   Cats page — sightings heat map
+   ==========================================================================
+   A second, deliberately different view of the same house, sharing the map
+   panel with the prediction and reached by the switch above it. The other view
+   is the *model*: where a cat probably is right now. This is the *data*: every
+   sighting ever logged, dropped onto the same floor plan. They are allowed to
+   disagree — the model discounts anything older than a few half-lives, the raw
+   counts do not — and offering both is the honest version.
+
+   Because the two views share one slot, this section is laid out for the
+   column it sits in and carries no width, margin or rule of its own: the panel
+   owns those, so the page doesn't shift when the switch is pressed.
+
+   The two maps are small multiples, one per cat, on one shared scale. That is
+   the whole reason this isn't a per-cat colour: comparing Bean to Toffee means
+   comparing like with like, so colour has to mean "how often" in both maps and
+   nothing else. Identity is carried by the caption, never by hue. */
+.heat-section { margin: 0; }
+/* Prose keeps its reading measure when the panel goes full width. The maps
+   want all 64rem; a 0.85rem paragraph across 64rem is ~120 characters a line.
+   Below the breakpoint the column is narrower than --max, so this does
+   nothing there. */
+.heat-head, #heatNote {
+  font-size: 0.85rem;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  max-width: var(--max);
+}
+.heat-head p { margin: 0; }
+
+/* Controls sit in one row above both maps, so it reads as one filter applied
+   to the pair rather than two independent widgets. */
+.heat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  margin: 1.25rem 0;
+}
+.heat-control {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.heat-control > span {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--ink-soft);
+}
+.heat-seg { display: flex; border: 1px solid var(--line); }
+.heat-seg button {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  background: none;
+  border: none;
+  border-left: 1px solid var(--line);
+  color: var(--ink-soft);
+  padding: 0.5rem 0.85rem;
+  cursor: pointer;
+}
+.heat-seg button:first-child { border-left: none; }
+.heat-seg button:hover { color: var(--rose); }
+.heat-seg button[aria-pressed="true"] {
+  background: var(--rose-soft);
+  color: var(--rose);
+}
+
+.heat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 2rem;
+}
+.heat-card { margin: 0; }
+.heat-caption {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  margin-bottom: 0.7rem;
+}
+.heat-caption strong { color: var(--rose); font-weight: 600; }
+.heat-caption span { color: var(--ink-soft); font-size: 0.72rem; }
+
+.heat-frame {
+  position: relative;
+  border: 1px solid var(--line);
+  background: var(--paper-raised);
+  padding: 1.25rem;
+}
+.heat-plan { display: block; width: 100%; height: auto; }
+
+/* The blobs are drawn over the room and furniture outlines but under the
+   labels, which are then re-stacked on top with a paper outline behind the
+   glyphs. Without that halo, --ink-soft over the darkest step measures 1.09:1
+   and the bed and the couch stop being readable exactly where the map is
+   busiest. */
+.heat-plan .room-label,
+.heat-plan .furn-label {
+  paint-order: stroke;
+  stroke: var(--paper-raised);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  stroke-opacity: 0.85;
+}
+.heat-blob { transition: opacity 0.35s ease; }
+/* "Logged here, but never by this cat in this period." Deliberately quiet — a
+   thin ring, no fill — so the absences annotate the map without competing with
+   the places she actually sleeps. */
+.heat-blob-zero { stroke-width: 1.5px; stroke-opacity: 0.85; }
+.heat-hit { fill: transparent; cursor: default; }
+.heat-hit:focus { outline: none; }
+.heat-hit:focus-visible { outline: 2px solid var(--pine); }
+
+/* Tooltip. Positioned as a percentage of the frame, which works because the
+   SVG scales to the frame width and keeps its aspect ratio. */
+.heat-tip {
+  position: absolute;
+  transform: translate(-50%, -115%);
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  line-height: 1.5;
+  padding: 0.45rem 0.6rem;
+  border-radius: 2px;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 2;
+}
+.heat-tip[hidden] { display: none; }
+.heat-tip b { font-weight: 500; display: block; }
+.heat-tip span { opacity: 0.75; }
+
+/* Top spots, listed rather than labelled on the map: the furniture labels
+   already own the middle of every rect, so a percentage drawn there would
+   land on top of one. */
+.heat-rank {
+  margin-top: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.heat-rank-row {
+  display: grid;
+  grid-template-columns: 0.7rem 1fr 2.6rem;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+.heat-swatch { width: 0.7rem; height: 0.7rem; border-radius: 1px; }
+.heat-rank-name {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.heat-rank-pct { text-align: right; }
+
+.heat-legend {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 1.75rem;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--ink-soft);
+}
+.heat-scale { display: flex; gap: 2px; }
+.heat-scale-step { width: 2.6rem; }
+.heat-scale-step i { display: block; height: 0.55rem; }
+/* The cold end is a ring, matching how a never-seen-here spot is drawn on the
+   map, and is separated by a gap so it reads as "off the scale" rather than as
+   the first bin. */
+.heat-scale-zero { margin-right: 0.5rem; }
+.heat-scale-zero i {
+  background: none;
+  border: 1.5px solid var(--heat-0);
+  height: 0.55rem;
+  box-sizing: border-box;
+}
+.heat-scale-zero em { text-align: left; }
+.heat-scale-step em {
+  display: block;
+  font-style: normal;
+  text-align: right;
+  margin-top: 0.3rem;
+  font-size: 0.62rem;
+}
+.heat-legend-note { max-width: 22rem; line-height: 1.5; }
+
+.heat-table { width: 100%; border-collapse: collapse; margin-top: 0.9rem; }
+.heat-table th,
+.heat-table td {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  text-align: right;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+.heat-table th { color: var(--ink); font-weight: 500; }
+/* Room and spot are words, the rest are numbers. */
+.heat-table th:first-child,
+.heat-table td:first-child,
+.heat-table th:nth-child(2),
+.heat-table td:nth-child(2) { text-align: left; }
+.heat-table td.heat-room { color: var(--ink); }
+.heat-table-wrap { overflow-x: auto; }
+
+/* ==========================================================================
    Content slots — the "put your text here" markers
    ==========================================================================
    These only appear while <body> carries class="drafting". Delete that one
@@ -614,6 +896,9 @@ details.letter[open] .letter-toggle { transform: rotate(45deg); }
   /* The only real call to action on the games page — worth a full thumb. */
   .game-link { padding: 1.1rem 0 0.5rem; }
 
+  /* Same WCAG 2.5.8 reasoning as the chips above — these were ~28px tall. */
+  .heat-seg button { padding: 0.85rem 0.9rem; }
+
   main { padding: 2.5rem 0 3.5rem; }
 }
 
@@ -630,4 +915,19 @@ details.letter[open] .letter-toggle { transform: rotate(45deg); }
   .cats-layout { padding: 0 1rem; }
   .floorplan-frame { padding: 0.6rem; }
   .furn-label { font-size: 6.5px; }
+
+  /* The heat maps are the same 300-unit viewBox and need the same width back.
+     The section sits inside .cats-layout now, which has already clawed back the
+     outer padding above, so the frame is the only thing left to trim. */
+  .heat-frame { padding: 0.6rem; }
+
+  /* Measured, not precautionary: "Counting  Every sighting | Recent ones more"
+     is ~338px on one line and a 360px phone has 328px of content width, so the
+     row overflowed the page. Putting the label above its buttons drops it to
+     ~267px. Wrapping .heat-seg itself would have broken its shared borders. */
+  .heat-control {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
+  }
 }

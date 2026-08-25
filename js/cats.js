@@ -687,13 +687,492 @@ function initMeta() {
     "distribution, not the top pick.";
 }
 
-document.addEventListener("DOMContentLoaded", function () {
-  if (!window.CAT_DATA) {
-    document.getElementById("answerPanel").textContent =
-      "Prediction data failed to load. Check that js/cat-data.js is present.";
+
+/* ----------------------------------------------------------------------
+   Sightings heat map
+
+   The panel above is the model. This is the data underneath it: every
+   sighting ever logged, placed on the same floor plan. The two are meant to
+   be read together and are allowed to disagree — the model discounts
+   anything more than a few half-lives old, the raw counts don't.
+
+   Three decisions worth knowing before editing:
+
+   1. The plan is CLONED from the one already in cats.html rather than copied
+      into the markup a second time. SPOT_POINTS is keyed to those rect
+      coordinates, and two hand-maintained copies would drift the first time a
+      piece of furniture moved.
+   2. Colour is sequential — one hue, five steps, meaning "how often" — and
+      both maps share one scale. Colouring by cat instead would spend the
+      colour channel on something the caption already says, and would make the
+      two maps incomparable.
+   3. Blobs are merged by COORDINATE, not by spot. "on the bed", "under the
+      bed" and "between you both" deliberately share a point in SPOT_POINTS,
+      and drawing three translucent blobs on one spot would read as a single
+      much darker blob — i.e. would silently overstate it.
+   ---------------------------------------------------------------------- */
+
+const HEAT_BINS = 5;          // must match --heat-1..--heat-5 in style.css
+const HEAT_R_ZERO = 6;        // the "never here" ring — small on purpose:
+                              // it marks a spot, it doesn't claim a share
+const HEAT_R_MIN = 9;         // a one-off sighting still has to be findable
+const HEAT_R_MAX = 26;        // measured: at 30 the climbing-wall blob
+                              // crosses the office wall into the living room
+
+const heatState = { part: "all", weight: "count" };
+
+const HEAT_PART_WORD = {
+  all: "all day and night",
+  day: "between 8am and 8pm",
+  night: "between 8pm and 8am",
+};
+
+function svgEl(tag, attrs) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  Object.keys(attrs || {}).forEach(function (k) {
+    node.setAttribute(k, attrs[k]);
+  });
+  return node;
+}
+
+/* One set of gradients for the whole page. SVG url(#id) references resolve
+   document-wide, so both cloned plans point at these five. The stop colours
+   come from CSS custom properties, so the ramp stays in style.css with the
+   rest of the design system rather than being half-defined here. */
+function heatDefs() {
+  const svg = svgEl("svg", { width: 0, height: 0, "aria-hidden": "true" });
+  svg.setAttribute("class", "heat-defs");
+  svg.style.position = "absolute";
+  const defs = svgEl("defs", {});
+
+  for (let i = 0; i <= HEAT_BINS; i++) {
+    const grad = svgEl("radialGradient", { id: "heatBin" + i });
+    // Soft-edged rather than a hard disc: overlapping spots then read as one
+    // warm area, which is what a heat map is for. The centre stops short of
+    // full opacity so a label crossing a blob stays legible.
+    [[0, 0.9], [0.5, 0.62], [1, 0]].forEach(function (stop) {
+      grad.appendChild(svgEl("stop", {
+        offset: (stop[0] * 100) + "%",
+        "stop-color": "var(--heat-" + i + ")",
+        "stop-opacity": stop[1],
+      }));
+    });
+    defs.appendChild(grad);
+  }
+  svg.appendChild(defs);
+  return svg;
+}
+
+/* A copy of the floor plan, stripped of the live-prediction layer. */
+function planClone(label) {
+  const svg = document.getElementById("floorplan").cloneNode(true);
+  const live = svg.querySelector("#catsLayer");
+  if (live) live.parentNode.removeChild(live);
+  // Ids are unique per document; the clone would otherwise duplicate each one.
+  svg.removeAttribute("id");
+  Array.prototype.forEach.call(svg.querySelectorAll("[id]"), function (n) {
+    n.removeAttribute("id");
+  });
+  svg.setAttribute("class", "heat-plan");
+  svg.setAttribute("aria-label", label);
+
+  // Heat goes above the room and furniture outlines, then the labels are
+  // re-stacked on top of the heat — a bed label buried under a dark blob is
+  // how this stops being a floor plan. .heat-plan gives them a paper halo.
+  const layer = svgEl("g", { class: "heat-layer" });
+  svg.appendChild(layer);
+  Array.prototype.forEach.call(svg.querySelectorAll("text"), function (t) {
+    svg.appendChild(t);
+  });
+  // Hit targets last, so hovering works over a label as well as over a blob.
+  svg.appendChild(svgEl("g", { class: "heat-hits" }));
+  return svg;
+}
+
+/**
+ * Per-coordinate totals for one cat under the current controls.
+ *
+ * Returns [{x, y, value, count, share, spots: [names]}], largest first.
+ * `value` is in the active weighting; `count` is always the plain number of
+ * sightings, because "0.7 sightings" in a tooltip would be nonsense.
+ */
+function heatPoints(cat) {
+  const heat = D.heat;
+  const values = heat.cats[cat][heatState.weight][heatState.part];
+  const counts = heat.cats[cat].count[heatState.part];
+  const total = values.reduce(function (a, b) { return a + b; }, 0);
+  const byPoint = {};
+
+  /* Zero-count spots are kept, not skipped. A spot that exists in the data but
+     has nothing for this cat in this daypart is a real answer — "she is never
+     on the climbing wall at night" — and the blue end of the ramp is there to
+     say so. They sort to the bottom and are drawn as small hollow rings. */
+  heat.spots.forEach(function (spot, i) {
+    const tag = D.tags[spot[1]];
+    const point = SPOT_POINTS[tag] || BUCKET_POINTS[D.buckets[spot[0]]];
+    if (!point) return;     // an unmapped new label — dropped, not crashed
+    const key = point.x + ":" + point.y;
+    if (!byPoint[key]) {
+      byPoint[key] = { x: point.x, y: point.y, value: 0, count: 0, spots: [] };
+    }
+    byPoint[key].value += values[i];
+    byPoint[key].count += counts[i];
+    byPoint[key].spots.push(tag);
+  });
+
+  return Object.keys(byPoint)
+    .map(function (k) {
+      const p = byPoint[k];
+      p.share = total ? p.value / total : 0;
+      return p;
+    })
+    .sort(function (a, b) { return b.value - a.value; });
+}
+
+function heatPct(share) {
+  const pct = share * 100;
+  return (pct < 10 ? pct.toFixed(1) : Math.round(pct)) + "%";
+}
+
+/* Which of the five steps a share falls in, on a scale shared by both cats.
+   Anything above zero gets at least step 1 — a spot with one sighting is rare,
+   not absent, and rounding it away would quietly redraw the house. */
+function heatBin(share, vmax) {
+  if (share <= 0) return 0;
+  return Math.max(1, Math.min(HEAT_BINS, Math.ceil((share / vmax) * HEAT_BINS)));
+}
+
+function heatTooltip(frame, point) {
+  const tip = frame.querySelector(".heat-tip");
+  tip.textContent = "";
+  tip.appendChild(el("b", null, point.spots.join(" · ")));
+  tip.appendChild(el("span", null, point.count === 0
+    ? "never, in this period"
+    : point.count + (point.count === 1 ? " sighting" : " sightings") +
+      " · " + heatPct(point.share)));
+  tip.style.left = (point.x / 300 * 100) + "%";
+  tip.style.top = (point.y / 470 * 100) + "%";
+  tip.hidden = false;
+}
+
+function drawHeat(card, cat, vmax) {
+  const svg = card.querySelector(".heat-plan");
+  const frame = card.querySelector(".heat-frame");
+  const layer = svg.querySelector(".heat-layer");
+  const hits = svg.querySelector(".heat-hits");
+  const points = heatPoints(cat);
+  layer.textContent = "";
+  hits.textContent = "";
+
+  points.forEach(function (p) {
+    const bin = heatBin(p.share, vmax);
+    const zero = bin === 0;
+    // sqrt so the radius tracks area rather than length — a blob twice as wide
+    // would otherwise read as four times as many sightings. A zero spot has no
+    // share to scale, so it gets a fixed small ring instead.
+    const r = zero ? HEAT_R_ZERO : HEAT_R_MIN +
+      (HEAT_R_MAX - HEAT_R_MIN) * Math.sqrt(Math.min(1, p.share / vmax));
+
+    // Hollow ring rather than a filled blob, so "none" is distinguishable from
+    // "a few" without relying on the reader separating two blues.
+    layer.appendChild(zero
+      ? svgEl("circle", {
+          class: "heat-blob heat-blob-zero",
+          cx: p.x, cy: p.y, r: r,
+          fill: "none",
+          stroke: "var(--heat-0)",
+        })
+      : svgEl("circle", {
+          class: "heat-blob",
+          cx: p.x, cy: p.y, r: r.toFixed(1),
+          fill: "url(#heatBin" + bin + ")",
+        }));
+
+    const hit = svgEl("circle", {
+      class: "heat-hit",
+      cx: p.x, cy: p.y,
+      // Never smaller than a fingertip, whatever the blob is doing.
+      r: Math.max(14, r * 0.7).toFixed(1),
+      tabindex: "0",
+      role: "img",
+      "aria-label": zero
+        ? p.spots.join(", ") + ": never, in this period"
+        : p.spots.join(", ") + ": " + p.count + " sightings, " +
+          heatPct(p.share) + " of " + cat + "'s",
+    });
+    ["mouseenter", "focus"].forEach(function (evt) {
+      hit.addEventListener(evt, function () { heatTooltip(frame, p); });
+    });
+    ["mouseleave", "blur"].forEach(function (evt) {
+      hit.addEventListener(evt, function () {
+        frame.querySelector(".heat-tip").hidden = true;
+      });
+    });
+    hits.appendChild(hit);
+  });
+
+  // The map itself encodes with colour alone, so the same ranking is repeated
+  // as text below it, and again in the table under "Show the numbers".
+  const rank = card.querySelector(".heat-rank");
+  rank.textContent = "";
+  points.slice(0, 4).forEach(function (p) {
+    const row = el("div", "heat-rank-row");
+    const sw = el("span", "heat-swatch");
+    sw.style.background = "var(--heat-" + heatBin(p.share, vmax) + ")";
+    row.appendChild(sw);
+    row.appendChild(el("span", "heat-rank-name", p.spots.join(" · ")));
+    row.appendChild(el("span", "heat-rank-pct", heatPct(p.share)));
+    rank.appendChild(row);
+  });
+
+  const top = points[0];
+  svg.setAttribute("aria-label",
+    "Heat map of where " + cat + " has been logged, " +
+    HEAT_PART_WORD[heatState.part] + ". Most often: " +
+    (top ? top.spots.join(", ") + ", " + heatPct(top.share) + " of sightings."
+         : "no sightings recorded."));
+
+  const n = D.heat.cats[cat].count[heatState.part]
+    .reduce(function (a, b) { return a + b; }, 0);
+  card.querySelector(".heat-n").textContent =
+    n + " sighting" + (n === 1 ? "" : "s");
+}
+
+function renderHeatLegend(vmax) {
+  const legend = document.getElementById("heatLegend");
+  legend.textContent = "";
+
+  const scale = el("div", "heat-scale");
+  // The cold end first: it's a step on the same scale, not a separate key.
+  const none = el("div", "heat-scale-step heat-scale-zero");
+  const ring = document.createElement("i");
+  ring.style.borderColor = "var(--heat-0)";
+  none.appendChild(ring);
+  none.appendChild(el("em", null, "never"));
+  scale.appendChild(none);
+  for (let i = 1; i <= HEAT_BINS; i++) {
+    const step = el("div", "heat-scale-step");
+    const swatch = document.createElement("i");
+    swatch.style.background = "var(--heat-" + i + ")";
+    step.appendChild(swatch);
+    // Labelled by upper bound, so the numbers read as one scale rather than as
+    // five unrelated categories.
+    step.appendChild(el("em", null, heatPct(vmax * i / HEAT_BINS)));
+    scale.appendChild(step);
+  }
+  legend.appendChild(scale);
+  legend.appendChild(el("span", "heat-legend-note",
+    "Share of that cat's sightings " + HEAT_PART_WORD[heatState.part] +
+    ". Blue is cold — a spot she's never been logged in during this period — " +
+    "running through to red for her favourite. Both maps use this one scale, " +
+    "so a colour means the same thing in each."));
+}
+
+function renderHeatTable() {
+  const wrap = document.getElementById("heatTableWrap");
+  wrap.textContent = "";
+
+  // One row per spot, grouped by room, so the table doubles as the key to
+  // which room each spot is in — something the map only implies.
+  const rows = [];
+  D.heat.spots.forEach(function (spot, i) {
+    const row = { room: D.buckets[spot[0]], tag: D.tags[spot[1]], cells: {} };
+    let any = false;
+    CAT_NAMES.forEach(function (cat) {
+      const values = D.heat.cats[cat][heatState.weight][heatState.part];
+      const counts = D.heat.cats[cat].count[heatState.part];
+      const total = values.reduce(function (a, b) { return a + b; }, 0);
+      row.cells[cat] = { n: counts[i], share: total ? values[i] / total : 0 };
+      if (counts[i]) any = true;
+    });
+    if (any) rows.push(row);
+  });
+
+  const table = el("table", "heat-table");
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  ["Room", "Spot"].concat(CAT_NAMES.reduce(function (acc, c) {
+    return acc.concat([c, c + " %"]);
+  }, [])).forEach(function (label) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    th.setAttribute("scope", "col");
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  let lastRoom = null;
+  rows.forEach(function (row) {
+    const tr = document.createElement("tr");
+    // The room name is printed once per group; repeating it on every row makes
+    // the eye read twenty rooms instead of five.
+    tr.appendChild(el("td", "heat-room", row.room === lastRoom ? "" : row.room));
+    lastRoom = row.room;
+    tr.appendChild(el("td", null, row.tag));
+    CAT_NAMES.forEach(function (cat) {
+      tr.appendChild(el("td", null, String(row.cells[cat].n)));
+      tr.appendChild(el("td", null,
+        row.cells[cat].n ? heatPct(row.cells[cat].share) : "—"));
+    });
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+
+  document.getElementById("heatNote").textContent = heatState.weight === "count"
+    ? "Every sighting logged " + HEAT_PART_WORD[heatState.part] + " counts the " +
+      "same here. About half of them predate the climbing wall, so this is the " +
+      "whole record rather than the house as it is now."
+    : "Percentages here decay on the same " + D.heat.halfLifeDays + "-day " +
+      "half-life the prediction model uses, so a sighting from six months ago " +
+      "counts for roughly an eighth of one from this week. The sighting counts " +
+      "beside them are unweighted.";
+}
+
+function renderHeat() {
+  // One scale for both maps: the largest single-point share either cat has in
+  // the current view. Rescaling per cat would draw two very different houses
+  // identically, which is the one thing a pair of maps must not do.
+  let vmax = 0;
+  CAT_NAMES.forEach(function (cat) {
+    heatPoints(cat).forEach(function (p) { vmax = Math.max(vmax, p.share); });
+  });
+  if (!vmax) vmax = 1;
+
+  CAT_NAMES.forEach(function (cat) {
+    drawHeat(document.getElementById("heat-" + cat), cat, vmax);
+  });
+  renderHeatLegend(vmax);
+  renderHeatTable();
+}
+
+function initHeatmap() {
+  const section = document.getElementById("heatSection");
+  if (!section) return;
+  // An older cat-data.js has no heat block. Hide the section rather than ship a
+  // broken one — the predictions above still work without it.
+  if (!D.heat || !D.heat.spots) {
+    section.hidden = true;
     return;
   }
-  initQuestions();
-  initFloorplan();
-  initMeta();
+
+  section.appendChild(heatDefs());
+  document.getElementById("heatTotal").textContent = D.meta.totalObs;
+
+  const grid = document.getElementById("heatGrid");
+  CAT_NAMES.forEach(function (cat) {
+    const card = el("figure", "heat-card");
+    card.id = "heat-" + cat;
+
+    const cap = el("figcaption", "heat-caption");
+    cap.appendChild(el("strong", null, cat));
+    cap.appendChild(el("span", "heat-n", ""));
+    card.appendChild(cap);
+
+    const frame = el("div", "heat-frame");
+    frame.appendChild(planClone(cat + " heat map"));
+    const tip = el("div", "heat-tip");
+    tip.hidden = true;
+    frame.appendChild(tip);
+    card.appendChild(frame);
+
+    card.appendChild(el("div", "heat-rank"));
+    grid.appendChild(card);
+  });
+
+  [["heatWhen", "part"], ["heatWeight", "weight"]].forEach(function (pair) {
+    const group = document.getElementById(pair[0]);
+    group.addEventListener("click", function (e) {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      heatState[pair[1]] = btn.dataset.part || btn.dataset.weight;
+      Array.prototype.forEach.call(group.querySelectorAll("button"), function (b) {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      renderHeat();
+    });
+  });
+
+  renderHeat();
+}
+
+/**
+ * The switch between the two views of the same floor plan.
+ *
+ * Both views are built on load and toggled with [hidden]; the heat map is not
+ * deferred until first press. Two reasons. The clone in planClone() reads the
+ * live #floorplan, so doing it at load is the one moment it is guaranteed to
+ * be there and unmodified; and a reader who presses the switch gets the map
+ * immediately rather than watching forty blobs appear.
+ *
+ * If the heat half couldn't initialise (an older cat-data.js with no heat
+ * block), the switch removes itself rather than offering an empty view — the
+ * predictions are the page's job and they still work.
+ */
+function initMapSwitch() {
+  const group = document.getElementById("mapView");
+  const views = {
+    now: document.getElementById("viewNow"),
+    heat: document.getElementById("viewHeat"),
+  };
+  if (!group || !views.now || !views.heat) return;
+
+  const heat = document.getElementById("heatSection");
+  if (!heat || heat.hidden) {
+    const row = group.closest(".map-switch");
+    if (row) row.hidden = true;
+    return;
+  }
+
+  const panel = group.closest("section");
+  const layout = document.querySelector(".cats-layout");
+
+  group.addEventListener("click", function (e) {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const before = panel ? panel.getBoundingClientRect().top : 0;
+
+    Array.prototype.forEach.call(group.querySelectorAll("button"), function (b) {
+      b.setAttribute("aria-pressed", String(b === btn));
+    });
+    Object.keys(views).forEach(function (name) {
+      views[name].hidden = name !== btn.dataset.view;
+    });
+
+    /* The heat view is worth the whole page (two maps, one scale, side by
+       side), so on desktop the panel leaves its column and spans the layout.
+       That means it also changes row — it lands below the questions instead of
+       beside them. Left alone, pressing the switch would move the map away
+       from where the reader was looking, so follow it: measure the panel
+       before and after, and only scroll when it actually moved. On a phone
+       nothing moves and nothing scrolls. Default (instant) scrolling, so this
+       needs no reduced-motion exception. */
+    if (layout) layout.classList.toggle("map-wide", btn.dataset.view === "heat");
+    if (panel && Math.abs(panel.getBoundingClientRect().top - before) > 4)
+      panel.scrollIntoView({ block: "start" });
+  });
+}
+
+/* Each half initialises only when its own markup is present — a missing anchor
+   is a page that doesn't want that feature, not an error. cats.html carries
+   both halves; the guard is what let the heat map be developed on a page of
+   its own, and it costs nothing to keep. */
+document.addEventListener("DOMContentLoaded", function () {
+  const panel = document.getElementById("answerPanel");
+  const heat = document.getElementById("heatSection");
+  if (!window.CAT_DATA) {
+    const msg = "Prediction data failed to load. Check that js/cat-data.js is present.";
+    if (panel) panel.textContent = msg;
+    if (heat) heat.textContent = msg;
+    return;
+  }
+  if (panel) {
+    initQuestions();
+    initFloorplan();
+    initMeta();
+  }
+  if (heat) initHeatmap();
+  initMapSwitch();
 });
